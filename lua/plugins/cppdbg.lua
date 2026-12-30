@@ -71,12 +71,20 @@ return {
     },
     {
         "sakhnik/nvim-gdb",
-        event = "BufEnter",
+        -- Load the debugger only on a launch command or a debugging shortcut.
+        lazy = true,
+        cmd = { "GdbLaunch", "GdbStart", "GdbStartLLDB", "GdbStartPDB", "GdbStartBashDB", "GdbStartRR" },
         keys = {
-            { "<leader>de" , ":GdbDebugStop<CR>", desc = "Stop Debug",},
-            { "<leader>dc" , ":GdbBreakpointClearAll<CR>", desc = "Clear All Breakpoints",},
+            { "<leader>dg", desc = "GDB · 启动或切换单键模式" },
+            { "<leader>dm", desc = "GDB · 切换断点" },
+            { "<F5>", desc = "GDB · 启动 / 继续" },
+            { "<F9>", desc = "GDB · 切换断点" },
+            { "<leader>ds", desc = "GDB · 指定程序和参数" },
+            { "<leader>da", desc = "GDB · 编辑上次启动命令" },
+            "<leader>dd", "<leader>dl", "<leader>dp", "<leader>db", "<leader>dr",
         },
-
+        config = function()
+            require("config.gdb").setup()
+        end,
     }
 }
-

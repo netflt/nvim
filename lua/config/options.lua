@@ -15,6 +15,7 @@ vim.opt.expandtab = true
 vim.opt.listchars = "space:·"
 -- 关闭自动 format
 vim.g.autoformat = false
+vim.opt.relativenumber = false
 vim.diagnostic.enable(false) --disable diagnostic on startup
 vim.opt.fillchars = {
     vert = "▕", -- alternatives │
