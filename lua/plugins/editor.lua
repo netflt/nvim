@@ -1,10 +1,56 @@
--- every spec file under the "plugins" directory will be loaded automatically by lazy.nvim
---
--- In your plugin files, you can:
--- * add extra plugins
--- * disable/enabled LazyVim plugins
--- * override the configuration of LazyVim plugins
 return {
+    {
+        "folke/snacks.nvim",
+        opts = {
+            -- Avoid the extra syntax pass and redraw before FileType.
+            quickfile = { enabled = false },
+            notifier = { refresh = 100 },
+            scope = {
+                treesitter = { enabled = false },
+                filter = function(buf)
+                    return vim.bo[buf].buftype == "" and vim.bo[buf].filetype ~= "bigfile"
+                end,
+            },
+            scroll = { enabled = false },
+            indent = { animate = { enabled = false } },
+            -- Document highlights are requested on CursorHold in config.references.
+            words = { enabled = false },
+            bigfile = {
+                enabled = true,
+                setup = function(ctx)
+                    local buf = ctx.buf
+                    vim.b[buf].snacks_indent = false
+                    vim.b[buf].completion = false
+                    vim.bo[buf].syntax = ""
+                    vim.bo[buf].synmaxcol = 160
+                    vim.opt_local.foldmethod = "manual"
+                    vim.opt_local.foldexpr = "0"
+                    vim.opt_local.spell = false
+                end,
+            },
+        },
+    },
+    { "folke/todo-comments.nvim", opts = { highlight = { exclude = { "bigfile" } } } },
+    {
+        "nvim-lualine/lualine.nvim",
+        opts = function(_, opts)
+            opts.options.refresh = { refresh_time = 80, statusline = 2000 }
+            table.insert(opts.sections.lualine_c, {
+                function()
+                    local project = package.loaded["config.cpp_project"]
+                    return project and project.status() or ""
+                end,
+                cond = function() return vim.o.columns >= 110 end,
+            })
+        end,
+    },
+    {
+        "stevearc/conform.nvim",
+        opts = { formatters_by_ft = {
+            python = { "ruff_format" }, cmake = { "cmake_format" },
+            c = { "clang_format" }, cpp = { "clang_format" },
+        } },
+    },
     -- disable plugins
     { "folke/tokyonight.nvim", enabled = false },
     { "folke/flash.nvim", enabled = false },
@@ -18,70 +64,52 @@ return {
     { "windwp/nvim-ts-autotag", enabled = false },
     { "echasnovski/mini.icons", enabled = false },
     { "nvim-treesitter/nvim-treesitter-textobjects", enabled = false },
-    { "nvim-treesitter/nvim-treesitter", enabled = false } ,
-    { 
-        'kevinhwang91/nvim-ufo', 
-        dependencies = 'kevinhwang91/promise-async',
+    { "nvim-treesitter/nvim-treesitter", enabled = false },
+    { "folke/ts-comments.nvim", enabled = false },
+    {
+        "kevinhwang91/nvim-ufo",
+        event = "LazyFile",
+        dependencies = "kevinhwang91/promise-async",
         opts = {
+            provider_selector = function(_, filetype, buftype)
+                if filetype == "bigfile" or buftype ~= "" then return "" end
+                return { "lsp", "indent" }
+            end,
         },
-        config = function(_, opts)
-            local capabilities = vim.lsp.protocol.make_client_capabilities()
-            capabilities.textDocument.foldingRange = {
-                dynamicRegistration = true,
-                lineFoldingOnly = true
-            }
-            local language_servers = require("lspconfig").util.available_servers() -- or list servers manually like {'gopls', 'clangd'}
-            for _, ls in ipairs(language_servers) do
-                require('lspconfig')[ls].setup({
-                    capabilities = capabilities
-                    -- you can add other fields for setting up lsp server in this table
-                })
-            end
-            require('ufo').setup(opts)
-        end
     },
     {
         "ibhagwan/fzf-lua",
-        keys = {
-            { "<leader><space>" , ":", desc = "Switch Command mode",},
-        },
-        config = function ()
-            require('fzf-lua').setup({'telescope'})
-        end
+        keys = { { "<leader><space>", ":", desc = "Switch Command mode" } },
+        config = function()
+            local opts = require("config.search").options(false)
+            require("fzf-lua").setup({ "telescope", files = opts.files, grep = opts.grep })
+        end,
     },
     {
         "folke/noice.nvim",
         event = "VeryLazy",
         opts = {
-            presets = {
-                bottom_search = false,
-            },
-        } 
+            throttle = 80,
+            lsp = { progress = { enabled = false } },
+            presets = { bottom_search = false },
+        },
     },
+    -- Replace LazyVim's VeryLazy events. Keep pairs in both input modes.
+    { "echasnovski/mini.pairs", event = function() return { "InsertEnter", "CmdlineEnter" } end },
     {
-        "folke/which-key.nvim",
-        event = "VeryLazy",
+        "akinsho/bufferline.nvim",
+        event = function() return { "LazyFile", "BufAdd", "SessionLoadPost" } end,
+        cmd = { "BufferLineCyclePrev", "BufferLineCycleNext" },
+    },
+    { "folke/which-key.nvim", event = "VeryLazy", opts = { preset = "classic" } },
+    {
+        "saghen/blink.cmp",
         opts = {
-            preset = "classic",
-        } 
-    },
-    {
-       'Saghen/blink.cmp',
-       opts = {
             keymap = {
                 ["<CR>"] = { "accept", "fallback" },
-                ["<Tab>"] = {
-                    "select_next",
-                    "snippet_forward",
-                    "fallback",
-                },
-                ["<S-Tab>"] = {
-                    "select_prev",
-                    "snippet_backward",
-                    "fallback",
-                }
-            }
-        }
-    }
-    
+                ["<Tab>"] = { "select_next", "snippet_forward", "fallback" },
+                ["<S-Tab>"] = { "select_prev", "snippet_backward", "fallback" },
+            },
+        },
+    },
 }

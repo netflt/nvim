@@ -1,7 +1,10 @@
 return {
     {
         'sindrets/diffview.nvim',
-        event = "VeryLazy",
+        cmd = {
+            "DiffviewOpen", "DiffviewFileHistory", "DiffviewClose", "DiffviewFocusFiles",
+            "DiffviewToggleFiles", "DiffviewRefresh", "DiffviewLog",
+        },
         opts = {
              view = {
                 default = {
@@ -17,15 +20,14 @@ return {
     },
     {
         "lewis6991/gitsigns.nvim",
-        event = "VeryLazy",
-        version = false, 
+        version = false,
         opts = {
-            signcolumn = false,
-            current_line_blame = true, -- Toggle with `:Gitsigns toggle_current_line_blame`
+            signcolumn = true,
+            current_line_blame = false, -- Toggle with `:Gitsigns toggle_current_line_blame`
             current_line_blame_opts = {
                 virt_text = true,
                 virt_text_pos = 'eol', -- 'eol' | 'overlay' | 'right_align'
-                delay = 100,
+                delay = 700,
                 ignore_whitespace = false,
                 virt_text_priority = 100,
                 use_focus = true,
@@ -34,7 +36,12 @@ return {
             current_line_blame_formatter_nc = '     <Not Committed Yet !>',
         },
         config = function(_, opts)
-            require('gitsigns').setup(opts)
+            local attach = opts.on_attach
+            opts.on_attach = function(buf)
+                if vim.bo[buf].filetype == "bigfile" then return false end
+                if attach then return attach(buf) end
+            end
+            require("gitsigns").setup(opts)
             vim.api.nvim_command('highlight! link GitSignsCurrentLineBlame Comment')
         end
     },

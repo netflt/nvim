@@ -6,9 +6,6 @@ local map = vim.api.nvim_set_keymap
 
 -- 复用 opt 参数
 local opt = { noremap = true, silent = true }
---map("n", "r", "<C-r>", opt)
--- 取消 s 默认功能
--- map("n", "s", "", opt)
 -- windows 分屏快捷键
 map("n", "<leader>sv", ":vsp<CR>", opt)
 map("n", "<leader>sh", ":sp<CR>", opt)
@@ -44,94 +41,63 @@ map("v", "J", ":move '>+1<CR>gv-gv", opt)
 map("v", "K", ":move '<-2<CR>gv-gv", opt)
 
 map("n", "<leader>tt", "<cmd>split <bar> terminal<CR>", opt)
--- jump to define
--- map("n", "<leader>j", "<C-]>", opt)
--- map("v", "<leader>j", "<C-]>", opt)
--- map("n", "<leader>k", "<C-o>", opt)
--- map("v", "<leader>k", "<C-o]>", opt)
-
 -- 退出
 map("n", "q", ":q<CR>", opt)
-map("n", "qq", ":q!<CR>", opt)
-map("n", "Q", ":qa!<CR>", opt)
+map("n", "Q", "<cmd>confirm qall<CR>", opt)
 
---cmake
-map("n", "<leader>cg", ":CMakeGenerate<CR>", opt)
-map("n", "<leader>cb", ":CMakeBuild<CR>", opt)
-map("n", "<leader>ci", ":CMakeInstall<CR>", opt)
+vim.api.nvim_create_user_command("CppBuildDir", function(opts)
+    require("config.cpp_project").select(opts.fargs[1] or "")
+end, { nargs = "?", complete = "dir", desc = "选择当前工程的编译数据库目录，留空恢复自动查找" })
 
-function GetCommitSHA()
+vim.api.nvim_create_user_command("CppSanitize", function(opts)
+    require("config.cpp_tasks").sanitize(opts.fargs)
+end, { nargs = "*", desc = "在独立目录构建 ASan + UBSan 目标" })
+
+require("ide.commands")
+
+local function task(key, action, description)
+    vim.keymap.set("n", "<leader>c" .. key, action, { desc = description })
+end
+task("D", function() require("config.cpp_tasks").debug() end, "构建后进入 GDB")
+task("U", function() require("config.cpp_tasks").retest() end, "重跑失败的 CTest")
+task("t", function() require("config.cpp_tasks").test(false) end, "运行光标所在 GoogleTest")
+task("T", function() require("config.cpp_tasks").test(true) end, "调试光标所在 GoogleTest")
+task("L", function() require("config.cpp_tasks").debug_failed() end, "调试上次失败的 GoogleTest")
+
+-- Ask Git for just the selected line. No full-buffer blame or private plugin cache.
+local function show_commit(history)
     local api = vim.api
-
-    local cache = require('gitsigns.cache').cache
-    local bufnr = api.nvim_get_current_buf()
-    local bcache = cache[bufnr]
-    if not bcache then
-        return ""
+    local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
+    local file, line, tick = api.nvim_buf_get_name(buf), vim.fn.line("."), vim.b.changedtick
+    if file == "" or vim.bo.buftype ~= "" or vim.bo.filetype == "bigfile" then
+        return vim.notify("请在普通源码文件中查看提交", vim.log.levels.WARN)
     end
-    bcache:get_blame()
-    local blame = assert(bcache.blame)
-    local blm_win = api.nvim_get_current_win()
-    --local cursor = unpack(api.nvim_win_get_cursor(blm_win))
-    local lnum = api.nvim_win_get_cursor(blm_win)[1]
-    local cur_sha = blame.entries[lnum].commit.abbrev_sha
-    if string.match(cur_sha, "00000000") then
-        return ""
-    else
-        return cur_sha
-    end     
+    local args = { "git", "blame", "--line-porcelain", "-L", line .. "," .. line }
+    local opts = { cwd = vim.fs.dirname(file), text = true }
+    if vim.bo.modified then
+        vim.list_extend(args, { "--contents", "-" })
+        opts.stdin = api.nvim_buf_get_lines(buf, 0, -1, false)
+    end
+    vim.list_extend(args, { "--", vim.fs.basename(file) })
+    vim.system(args, opts, vim.schedule_wrap(function(result)
+        if api.nvim_get_current_win() ~= win or api.nvim_get_current_buf() ~= buf
+            or vim.b.changedtick ~= tick or vim.fn.line(".") ~= line then return end
+        local sha = result.code == 0 and result.stdout:match("^(%x+)")
+        if not sha or sha:match("^0+$") then
+            return vim.notify("此行尚无可查看的 Git 提交", vim.log.levels.INFO)
+        end
+        vim.cmd(history and ("DiffviewFileHistory % --range=" .. sha) or ("DiffviewOpen " .. sha .. "^!"))
+    end))
 end
 
-function DiffviewHistory()
-    local cur_sha = GetCommitSHA()
-    local api = vim.api
-    if cur_sha == "" then
-        print("Can't find a valid commit sha")
-    else  
-        api.nvim_command('DiffviewFileHistory % --range=' .. cur_sha)
-    end 
-end
+map("n", "go", "<cmd>DiffviewClose<CR>", opt)
+map("n", "gh", "<cmd>DiffviewOpen<CR>", opt)
+vim.keymap.set("n", "gb", function() show_commit(true) end, { desc = "当前行的文件历史" })
+vim.keymap.set("n", "gB", function() show_commit(false) end, { desc = "当前行的提交差异" })
 
-function DiffviewCurrentCommit()
-    local cur_sha = GetCommitSHA()
-    local api = vim.api
-    if cur_sha == "" then
-        print("Can't find a valid commit sha")
-    else  
-        api.nvim_command('DiffviewOpen ' .. cur_sha .. "^!")
-    end 
-end
-
-map("n", "go", ":DiffviewClose<CR>", opt)
-map("n", "gh", ":DiffviewOpen<CR>", opt)
-map("n", "gb", ":lua DiffviewHistory()<CR>", opt)
-map("n", "gB", ":lua DiffviewCurrentCommit()<CR>", opt)
-
---dap debug
---map ("n",
---    "<leader>ds",
---    ":lua if vim.fn.filereadable('launch.json') then require('dap.ext.vscode').load_launchjs('launch.json', {lldb = {'c', 'cpp'}}) end<CR>"
---    .. ":lua require('dap').continue()<CR>",
---    opt
---)
---
--- map(
---     "n",
---     "<leader>de",
---     ":lua require'dap'.close()<CR>"
---         .. ":lua require'dap'.terminate()<CR>"
---         .. ":lua require'dap.repl'.close()<CR>"
---         .. ":lua require('dapui').close()<CR>",
---     opt
--- )
--- map("n", "<leader>dc", ":lua require('dap').clear_breakpoints()<CR>", opt)
--- map("n", "<leader>dv", ":lua require('dapui').toggle()<CR>", opt)
---
--- map("n", "<F5>", ":lua require('dap').continue()<CR>", opt)
--- map("n", "<F6>", ":lua require('dap').step_over()<CR>", opt)
--- map("n", "<F7>", ":lua require('dap').step_into()<CR>", opt)
--- map("n", "<F8>", ":lua require('dap').step_out()<CR>", opt)
---
--- map("n", "<F9>", ":lua require('dap').toggle_breakpoint()<CR>", opt)
--- map("n", "<F10>", ":lua require('dap').set_breakpoint(vim.fn.input('Breakpoint condition: '))<CR>", opt)
--- map("n", "<F11>", ":lua require('dap').set_breakpoint({ nil, nil, vim.fn.input('Log point message: ') })<CR>", opt)
+vim.api.nvim_create_user_command("FindAll", function()
+    require("config.search").open_all("files")
+end, { desc = "查找工程文件，含构建目录及忽略文件" })
+vim.api.nvim_create_user_command("GrepAll", function()
+    require("config.search").open_all("grep")
+end, { desc = "搜索工程内容，含构建目录及忽略文件" })

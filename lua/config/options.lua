@@ -1,9 +1,18 @@
+-- Keep optional CLI tools private to Neovim. Prefer existing Linux packages.
+local tools = vim.fn.stdpath("data") .. "/ide-tools/bin"
+if vim.fn.isdirectory(tools) == 1 then vim.env.PATH = vim.env.PATH .. ":" .. tools end
+
 -- Options are automatically loaded before lazy.nvim startup
 -- Default options that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/options.lua
 -- Add any additional options here
 
----- utf8
-vim.g.encoding = "UTF-8"
+-- Use native signs and numbers. Avoid evaluating a Lua status column for every row.
+vim.opt.statuscolumn = ""
+vim.opt.signcolumn = "yes"
+vim.g.snacks_animate = false
+-- Keep Trouble available on demand without fetching document symbols for lualine.
+vim.g.trouble_lualine = false
+
 -- 缩进4个空格等于一个Tab
 vim.opt.tabstop = 4
 vim.opt.softtabstop = 4
@@ -16,24 +25,10 @@ vim.opt.listchars = "space:·"
 -- 关闭自动 format
 vim.g.autoformat = false
 vim.opt.relativenumber = false
-vim.diagnostic.enable(false) --disable diagnostic on startup
 vim.opt.fillchars = {
     vert = "▕", -- alternatives │
     diff = " ", -- alternatives = ⣿ ░ ─
 }
 
-vim.g.clipboard = {
-    name = "OSC 52",
-    copy = {
-        ['+'] = require('vim.ui.clipboard.osc52').copy('+'),
-        ['*'] = require('vim.ui.clipboard.osc52').copy('*'),
-    },
-    paste = {
-        ['+'] = paste,
-        ['*'] = paste,
-    },
-}
-
-vim.opt.clipboard = 'unnamedplus'
-
-
+vim.g.clipboard = require("config.clipboard")
+vim.opt.clipboard = "unnamedplus"

@@ -60,31 +60,52 @@ local function edit_target(single)
     api.nvim_feedkeys((single and ":GdbLaunch! " or ":GdbLaunch ") .. (last and last.raw or ""), "n", false)
 end
 
-local function launch(args, raw, single)
+local function launch(args, raw, single, workdir, stop, script)
     if session() then return notify("先按 <leader>de 结束当前会话") end
     if not args or #args == 0 then return edit_target(single) end
     if vim.fn.executable("gdb") == 0 then return notify("找不到 gdb") end
 
-    local cwd = vim.fn.getcwd()
+    local cwd = workdir or vim.fn.getcwd()
     local file = vim.fn.fnamemodify(vim.fs.normalize(args[1]), ":p")
     if vim.fn.executable(file) == 0 then file = vim.fn.exepath(args[1]) end
     if file == "" then return notify("找不到可执行文件 " .. args[1]) end
 
-    local marks = pending_in(root())
+    local marks = pending_in(workdir or root())
     local cmd = { "gdb", "-q", "--cd=" .. cwd, "-ex", "set pagination off" }
     for _, mark in ipairs(marks) do
         vim.list_extend(cmd, { "-ex", mark.cmd })
     end
-    vim.list_extend(cmd, { "-ex", #marks > 0 and "run" or "start", "--args", file })
+    if stop and #marks == 0 then
+        vim.list_extend(cmd, { "-ex", "t" .. location(stop.file, stop.line) })
+    end
+    if script then
+        vim.list_extend(cmd, script)
+    else
+        vim.list_extend(cmd, { "-ex", (#marks > 0 or stop) and "run" or "start" })
+    end
+    vim.list_extend(cmd, { "--args", file })
     vim.list_extend(cmd, args, 2)
     require("nvimgdb").new("gdb", cmd)
     if session() then
         vim.t.gdb_single_keys = single or nil
-        previous[cwd] = { args = args, raw = raw }
+        vim.t.ide_root = workdir or root()
+        vim.t.ide_launch = {
+            program = file, args = vim.list_slice(args, 2), cwd = cwd,
+            dir = require("config.cpp_project").profile(vim.t.ide_root).dir,
+        }
+        previous[vim.fn.getcwd()] = {
+            args = args, raw = raw, stop = stop, cwd = cwd, script = script,
+            root = vim.t.ide_root, dir = vim.t.ide_launch.dir,
+        }
         for _, mark in ipairs(marks) do
             api.nvim_buf_del_extmark(mark.buf, pending, mark.id)
         end
     end
+end
+
+function M.debug(program, args, cwd, stop, script)
+    local argv = vim.list_extend({ program }, args)
+    launch(argv, table.concat(vim.tbl_map(vim.fn.fnameescape, argv), " "), true, cwd, stop, script)
 end
 
 local function source(app)
@@ -127,35 +148,68 @@ end
 -- GdbCreateWatch queries even as the inferior resumes. Only evaluate in
 -- a stopped frame, after nvim-gdb finishes handling the new location.
 local panels = {}
+local variables = require("config.gdb_vars")
+local refresh_delay_ms = 32
+local busy_reply = "[GDB busy]"
 
-local function render(panel, lines)
-    vim.bo[panel.buf].modifiable = true
-    api.nvim_buf_set_lines(panel.buf, 0, -1, false, lines)
-    vim.bo[panel.buf].modifiable = false
+local function cancel_refresh(panel)
+    panel.version = panel.version + 1
+    panel.ready, panel.deferred = false, nil
+    if panel.timer then
+        panel.timer:close()
+        panel.timer = nil
+    end
+end
+
+-- One outstanding request per panel. A newer stop supersedes the entire
+-- batch, including any remaining watches, without waiting on the UI thread.
+local function update(panel)
+    if panel.busy or panels[panel.tab] ~= panel or session() ~= panel.app then return end
+    if not api.nvim_win_is_valid(panel.win) or api.nvim_win_get_buf(panel.win) ~= panel.buf then return end
+    if panel.deferred then
+        variables.render(panel, panel.deferred)
+        panel.deferred = nil
+        return
+    end
+    local parser = panel.app:get_parser()
+    if not panel.ready or not parser:is_paused() or not parser:is_still() then return end
+    panel.ready, panel.busy = false, true
+    local version = panel.version
+    coroutine.wrap(function()
+        local results = {}
+        for _, command in ipairs(panel.commands) do
+            local ok, value = pcall(panel.app.custom_command_async, panel.app, variables.query(command))
+            if panel.version ~= version or panels[panel.tab] ~= panel then break end
+            -- A new 'next' can reach GDB before NvimGdbBreak fires. Discard
+            -- this whole batch and wait for the parser's next NvimGdbQuery.
+            if value == busy_reply or not parser:is_still() then
+                panel.busy, panel.ready = false, true
+                return
+            end
+            if not ok or value == nil then
+                value = "查询失败"
+            elseif value == "" then
+                value = "查询超时或结果过大，请缩小观察范围"
+            end
+            results[#results + 1] = { command = command, value = value }
+        end
+        panel.busy = false
+        if panels[panel.tab] ~= panel then return end
+        if panel.version == version then panel.deferred = results end
+        -- If the tab was hidden, TabEnter will publish the completed batch.
+        update(panel)
+    end)()
 end
 
 local function refresh(panel)
-    panel.version = panel.version + 1
+    cancel_refresh(panel)
+    variables.status(panel, panel.items and "更新中 · 上次值" or "正在读取…")
     local version = panel.version
-    local function valid()
-        return panel.version == version and api.nvim_buf_is_valid(panel.buf) and session() == panel.app
-    end
-    vim.defer_fn(function()
-        if not valid() then return end
-        local lines = {}
-        for _, command in ipairs(panel.commands) do
-            -- Limit nested containers only for locals. Use the normal print settings for expressions.
-            local query = command == "info locals"
-                and "with print elements 24 -- with print max-depth 2 -- info locals" or command
-            local ok, value = pcall(panel.app.custom_command, panel.app, query)
-            if not valid() then return end
-            table.insert(lines, "▸ " .. command)
-            local result = ok and value ~= "" and value or "暂无可用值"
-            vim.list_extend(lines, vim.split(vim.trim(result), "\n", { plain = true }))
-            table.insert(lines, "")
-        end
-        render(panel, lines)
-    end, 120)
+    panel.timer = vim.defer_fn(function()
+        if panel.version ~= version then return end
+        panel.timer, panel.ready = nil, true
+        update(panel)
+    end, refresh_delay_ms)
 end
 
 local function watch(app, command)
@@ -167,18 +221,16 @@ local function watch(app, command)
         local win = api.nvim_open_win(buf, false, {
             split = vertical and "right" or "below", win = app:get_win().jump_win,
         })
-        panel = { buf = buf, win = win, app = app, commands = {}, version = 0 }
+        panel = { tab = tab, buf = buf, win = win, app = app, commands = {}, version = 0 }
         panels[tab] = panel
         vim.bo[buf].bufhidden = "wipe"
         vim.bo[buf].modifiable = false
-        vim.wo[win].wrap = true
-        vim.wo[win].number = false
-        vim.wo[win].relativenumber = false
-        vim.wo[win].winbar = " GDB · 变量观察"
+        variables.setup(panel)
         if vertical then api.nvim_win_set_width(win, math.floor(vim.o.columns * 0.32)) end
         vim.keymap.set("n", "q", "<cmd>close<CR>", { buffer = buf })
         api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = function()
-            panels[tab] = nil
+            cancel_refresh(panel)
+            if panels[tab] == panel then panels[tab] = nil end
         end })
     end
     local index = vim.fn.index(panel.commands, command)
@@ -186,11 +238,24 @@ local function watch(app, command)
         table.remove(panel.commands, index + 1)
     else
         table.insert(panel.commands, 1, command)
+        if command ~= "info locals" then api.nvim_win_set_cursor(panel.win, { 1, 0 }) end
     end
     if #panel.commands == 0 then
         api.nvim_win_close(panel.win, true)
     else
         refresh(panel)
+    end
+end
+
+function M.watches()
+    local panel = panels[api.nvim_get_current_tabpage()]
+    return panel and vim.deepcopy(panel.commands) or {}
+end
+
+function M.restore_watches(app, commands)
+    local current = M.watches()
+    for i = #commands, 1, -1 do
+        if not vim.tbl_contains(current, commands[i]) then watch(app, commands[i]) end
     end
 end
 
@@ -252,7 +317,34 @@ local function bind_source()
     vim.wo.winbar = hint
 end
 
+-- Install the dispatcher before nvim-gdb starts its Python receiver thread.
+-- Only the per-session init file is changed, leaving the plugin and ~/.gdbinit alone.
+function M.setup_dispatch()
+    local backend = require("nvimgdb.backend.gdb")
+    if backend.cpp_dispatch then return end
+    local launch = backend.get_launch_cmd
+    local script = vim.fn.stdpath("config") .. "/gdb/nvim_dispatch.py"
+    function backend.get_launch_cmd(client_cmd, tmp_dir, proxy_addr)
+        local cmd = launch(client_cmd, tmp_dir, proxy_addr)
+        local path = tmp_dir .. "/gdb_init"
+        local lines = vim.fn.readfile(path)
+        for i, line in ipairs(lines) do
+            if line == "nvim-gdb-init " .. proxy_addr then
+                lines[i] = ("python _nvimgdb_start(init, %s, %s)"):format(
+                    vim.json.encode(proxy_addr), vim.json.encode(busy_reply))
+                table.insert(lines, i, "source " .. script)
+                assert(vim.fn.writefile(lines, path) == 0, "无法写入 " .. path)
+                return cmd
+            end
+        end
+        notify("nvim-gdb 启动脚本已变化，GDB 主线程调度未启用")
+        return cmd
+    end
+    backend.cpp_dispatch = true
+end
+
 function M.setup()
+    M.setup_dispatch()
     vim.g.nvimgdb_config_override = vim.tbl_extend("keep", vim.g.nvimgdb_config_override or {}, {
         termwin_command = "belowright " .. math.max(6, math.min(16, math.floor(vim.o.lines * 0.30))) .. "new",
         sign_breakpoint_priority = 90,
@@ -260,6 +352,14 @@ function M.setup()
     local group = api.nvim_create_augroup("CppGdb", { clear = true })
     api.nvim_create_autocmd({ "BufLeave", "WinLeave" }, { group = group, callback = unbind })
     api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, { group = group, callback = bind_source })
+    -- GDB may still be fetching breakpoints when the refresh timer expires.
+    -- Its parser becomes paused just after the NvimGdbQuery callback returns.
+    local function resume_refresh()
+        local panel = panels[api.nvim_get_current_tabpage()]
+        if panel and (panel.ready or panel.deferred) then vim.schedule(function() update(panel) end) end
+    end
+    api.nvim_create_autocmd("TabEnter", { group = group, callback = resume_refresh })
+    api.nvim_create_autocmd("User", { group = group, pattern = "NvimGdbQuery", callback = resume_refresh })
     -- Keep the console focused for consecutive print/backtrace commands.
     local return_to_code = {}
     api.nvim_create_autocmd("User", {
@@ -272,12 +372,12 @@ function M.setup()
             if event.match ~= "NvimGdbBreak" then
                 return_to_code[tab] = event.match ~= "NvimGdbCleanup" or nil
                 if not panel then return end
-                panel.version = panel.version + 1
+                cancel_refresh(panel)
                 if event.match == "NvimGdbCleanup" then
                     panels[tab] = nil
                     if api.nvim_win_is_valid(panel.win) then api.nvim_win_close(panel.win, true) end
-                elseif api.nvim_buf_is_valid(panel.buf) then
-                    render(panel, { "等待程序暂停…" })
+                else
+                    variables.status(panel, "运行中 · 上次值")
                 end
                 return
             end
@@ -303,7 +403,13 @@ function M.setup()
     local function start_or_continue(single)
         if session() then return vim.cmd.GdbContinue() end
         local last = previous[vim.fn.getcwd()]
-        if last then return launch(last.args, last.raw, single) end
+        if last then
+            local project = require("config.cpp_project")
+            if project.current() ~= last.root or project.profile(last.root).dir ~= last.dir then
+                return notify("工程或配置已切换，请用空格 c D 或 :DebugProfile 选择目标")
+            end
+            return launch(last.args, last.raw, single, last.cwd, last.stop, last.script)
+        end
         edit_target(single)
     end
     map("<F5>", start_or_continue, "启动 / 继续")

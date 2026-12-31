@@ -17,23 +17,13 @@ vim.opt.rtp:prepend(lazypath)
 require("lazy").setup({
     spec = {
         { "catppuccin/nvim", name = 'catppuccin', enabled = false },
-        { 
-            "EdenEast/nightfox.nvim",
-            priority = 1000, -- Make sure to load this before all the other start plugins.
-            init = function()
-            -- Load the colorscheme here.
-            vim.cmd.colorscheme 'terafox'
-            -- You can configure highlights by doing something like:
-            vim.cmd.hi 'Comment gui=none'
-            end,
-        },
-        { "nvim-tree/nvim-web-devicons" },
-        -- add LazyVim and import its plugins
-        { 
-            "LazyVim/LazyVim", 
+        { "EdenEast/nightfox.nvim", lazy = true },
+        { "nvim-tree/nvim-web-devicons", lazy = true },
+        {
+            "LazyVim/LazyVim",
             version = "*",
-            opts = { colorscheme = 'terafox', },
-            import = "lazyvim.plugins"
+            opts = { colorscheme = "terafox" },
+            import = "lazyvim.plugins",
         },
         -- import/override with your plugins
         { import = "plugins" },
@@ -48,11 +38,10 @@ require("lazy").setup({
         --version = false, -- always use the latest git commit
         version = "*", -- try installing the latest stable version for plugins that support semver
     },
-    install = { colorscheme = { "terafox" } }, 
-    checker = {
-        enabled = false, -- check for plugin updates periodically
-        notify = false, -- notify on update
-    }, -- automatically check for plugin updqates
+    install = { colorscheme = { "terafox" } },
+    checker = { enabled = false, notify = false },
+    -- Do not poll all plugin specs every two seconds while editing.
+    change_detection = { enabled = false },
     performance = {
         rtp = {
             -- disable some rtp plugins
