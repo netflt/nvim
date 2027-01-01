@@ -6,14 +6,47 @@ return {
         "BufReadPre CMakeVariants.json,CMakeVariants.yaml,cmake-variants.json,cmake-variants.yaml,CMakeKits.json,CMakeKits.yaml",
     },
     cmd = {
-        "CMakeGenerate", "CMakeClean", "CMakeBuild", "CMakeQuickBuild", "CMakeInstall",
-        "CMakeStopExecutor", "CMakeStopRunner", "CMakeCloseExecutor", "CMakeCloseRunner",
-        "CMakeOpenExecutor", "CMakeOpenRunner", "CMakeOpenCache", "CMakeRun", "CMakeQuickRun",
-        "CMakeRunCurrentFile", "CMakeBuildCurrentFile", "CMakeLaunchArgs", "CMakeSelectBuildType",
-        "CMakeSelectKit", "CMakeSelectConfigurePreset", "CMakeSelectBuildPreset", "CMakeSelectBuildTarget",
-        "CMakeSelectLaunchTarget", "CMakeTargetSettings", "CMakeSettings", "CMakeSelectCwd",
-        "CMakeSelectBuildDir", "CMakeRunTest", "CMakeQuickStart",
+        "CMakeGenerate",
+        "CMakeClean",
+        "CMakeBuild",
+        "CMakeQuickBuild",
+        "CMakeInstall",
+        "CMakeStopExecutor",
+        "CMakeStopRunner",
+        "CMakeCloseExecutor",
+        "CMakeCloseRunner",
+        "CMakeOpenExecutor",
+        "CMakeOpenRunner",
+        "CMakeOpenCache",
+        "CMakeRun",
+        "CMakeQuickRun",
+        "CMakeRunCurrentFile",
+        "CMakeBuildCurrentFile",
+        "CMakeLaunchArgs",
+        "CMakeSelectBuildType",
+        "CMakeSelectKit",
+        "CMakeSelectConfigurePreset",
+        "CMakeSelectBuildPreset",
+        "CMakeSelectBuildTarget",
+        "CMakeSelectLaunchTarget",
+        "CMakeTargetSettings",
+        "CMakeSettings",
+        "CMakeSelectCwd",
+        "CMakeSelectBuildDir",
+        "CMakeRunTest",
+        "CMakeQuickStart",
     },
+    config = function(_, opts)
+        -- The plugin names its session file after the cwd at VimLeavePre.
+        -- Never save one tab's CMake configuration in another project's file.
+        local session = require("cmake-tools.session")
+        local save = session.save
+        session.save = function(config)
+            local root = vim.uv.fs_realpath(config.cwd)
+            if root and root == vim.uv.fs_realpath(vim.uv.cwd()) then return save(config) end
+        end
+        require("cmake-tools").setup(opts)
+    end,
     opts = {
         cmake_use_preset = true,
         -- Profiles own regeneration. Saving a file must not build another preset.

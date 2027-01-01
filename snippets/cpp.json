@@ -1,43 +1,40 @@
-	{
-
-    "copyright info":{
+{
+    "copyright info": {
         "prefix": "//file",
         "body": [
             "//------------------------------------------------------------------------------",
-            "//! Copyright(C) 2020-2022, netflt.com",
-            "//! All rights reserved.",
-            "// ",
+            "//! Copyright (c) $CURRENT_YEAR ${1:Copyright holder}",
+            "//",
             "// name: $TM_FILENAME",
-            "// author: Danny.Zhu",
+            "// author: ${2:Author}",
             "// date: $CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE $CURRENT_HOUR:$CURRENT_MINUTE:$CURRENT_SECOND",
             "//------------------------------------------------------------------------------"
         ],
-        "description": "add copyright information"
+        "description": "Insert a file header with copyright information"
     },
-    "simple comment":{
-        "prefix": "//", 
+    "simple comment": {
+        "prefix": "//",
         "body": [
             "//<! ${1}"
         ],
-        "description": "add simple comment"
+        "description": "Insert a single-line comment"
     },
-    "block comment":{
+    "block comment": {
         "prefix": "///",
         "body": [
             "//------------------",
             "/*",
-            " * ${1}", 
+            " * ${1}",
             " */",
             "//------------------"
         ],
-        "description": "add block comments"
+        "description": "Insert a block comment"
     },
     "TODO": {
         "prefix": "//td",
         "body": [
-            "//<! TODO (Danny.Zhu): $1"
+            "//<! TODO: $1"
         ],
-        "description": "Log output to console"
+        "description": "Insert a TODO comment"
     }
-
 }

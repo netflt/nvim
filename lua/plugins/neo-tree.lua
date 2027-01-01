@@ -1,7 +1,7 @@
 return {
     "nvim-neo-tree/neo-tree.nvim",
     opts = function(_, opts)
-        local search = require("config.search")
+        local search = require("editor.search")
         opts.filesystem = vim.tbl_deep_extend("force", opts.filesystem or {}, {
             async_directory_scan = "always",
             scan_mode = "shallow",

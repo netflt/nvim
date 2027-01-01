@@ -1,60 +1,59 @@
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not (vim.uv or vim.loop).fs_stat(lazypath) then
-  local lazyrepo = "https://github.com/folke/lazy.nvim.git"
-  local out = vim.fn.system({ "git", "clone", "--filter=blob:none", "--branch=stable", lazyrepo, lazypath })
-  if vim.v.shell_error ~= 0 then
-    vim.api.nvim_echo({
-      { "Failed to clone lazy.nvim:\n", "ErrorMsg" },
-      { out, "WarningMsg" },
-      { "\nPress any key to exit..." },
-    }, true, {})
-    vim.fn.getchar()
-    os.exit(1)
-  end
+local entry = lazypath .. "/lua/lazy/init.lua"
+if not vim.uv.fs_stat(entry) then
+    local reason = "lazy.nvim is missing"
+    if vim.uv.fs_stat(lazypath) then
+        reason = "Incomplete installation at " .. lazypath
+    elseif vim.fn.executable("git") == 1 and vim.env.NVIM_OFFLINE ~= "1" then
+        local repo = "https://github.com/folke/lazy.nvim.git"
+        local tmp
+        local ok, result = pcall(function()
+            vim.fn.mkdir(vim.fs.dirname(lazypath), "p")
+            tmp = assert(vim.uv.fs_mkdtemp(lazypath .. ".install-XXXXXX"))
+            return vim.system(
+                { "git", "clone", "--filter=blob:none", "--branch=stable", repo, tmp },
+                { env = { GIT_TERMINAL_PROMPT = "0" }, text = true }
+            ):wait(15000)
+        end)
+        if ok and result.code == 0 then
+            local installed, err = vim.uv.fs_rename(tmp, lazypath)
+            if not installed then reason = err end
+        else
+            reason = ok and (result.stderr or "Git clone failed") or tostring(result)
+        end
+        if tmp and vim.uv.fs_stat(tmp) then vim.fn.delete(tmp, "rf") end
+    end
+    if not vim.uv.fs_stat(entry) then
+        vim.opt.undofile = true
+        vim.opt.number = true
+        vim.cmd("filetype plugin indent on")
+        vim.cmd("syntax enable")
+        vim.notify("Basic editing mode · " .. reason, vim.log.levels.WARN)
+        return false
+    end
 end
 vim.opt.rtp:prepend(lazypath)
 
+local colorscheme = "terafox"
 require("lazy").setup({
     spec = {
-        { "catppuccin/nvim", name = 'catppuccin', enabled = false },
-        { "EdenEast/nightfox.nvim", lazy = true },
-        { "nvim-tree/nvim-web-devicons", lazy = true },
         {
             "LazyVim/LazyVim",
             version = "*",
-            opts = { colorscheme = "terafox" },
+            opts = { colorscheme = colorscheme },
             import = "lazyvim.plugins",
         },
-        -- import/override with your plugins
         { import = "plugins" },
     },
 
-    defaults = {
-        -- By default, only LazyVim plugins will be lazy-loaded. Your custom plugins will load during startup.
-        -- If you know what you're doing, you can set this to `true` to have all your custom plugins lazy-loaded by default.
-        lazy = false,
-        -- It's recommended to leave version=false for now, since a lot the plugin that support versioning,
-        -- have outdated releases, which may break your Neovim install.
-        --version = false, -- always use the latest git commit
-        version = "*", -- try installing the latest stable version for plugins that support semver
-    },
-    install = { colorscheme = { "terafox" } },
+    defaults = { lazy = false, version = "*" },
+    install = { colorscheme = { colorscheme } },
     checker = { enabled = false, notify = false },
     -- Do not poll all plugin specs every two seconds while editing.
     change_detection = { enabled = false },
     performance = {
         rtp = {
-            -- disable some rtp plugins
-            disabled_plugins = {
-                "gzip",
-                -- "matchit",
-                -- "matchparen",
-                -- "netrwPlugin",
-                "tarPlugin",
-                "tohtml",
-                "tutor",
-                "zipPlugin",
-            },
+            disabled_plugins = { "gzip", "tarPlugin", "tohtml", "tutor", "zipPlugin" },
         },
     },
 })
